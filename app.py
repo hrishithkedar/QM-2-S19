@@ -50,6 +50,15 @@ def money(value):
     return f"₹{value:,.0f}"
 
 
+def clear_analysis_state():
+    for key in list(st.session_state.keys()):
+        if key.startswith("filter_") or key in {
+            "parsed_data", "upload_digest", "segment_dimension", "order_date_range",
+            "discount_cut_pp", "return_cut_pp", "delivery_saving_pct", "goal_kind", "goal_target",
+        }:
+            st.session_state.pop(key, None)
+
+
 def scenario(df, discount_cut_pp, return_reduction_pp, delivery_saving_pct):
     base = df["Contribution"].sum()
     discount_benefit = np.minimum(df["Gross_Sales_INR"] * discount_cut_pp / 100, df["Discount"]).sum()
@@ -71,8 +80,7 @@ st.markdown('<div class="hero"><h1>Commerce Profitability Lab</h1><p>Understand 
 st.markdown('<div class="note">Upload notice: this classroom application is not designed for confidential or personal data. Upload only data you are permitted to use.</div>', unsafe_allow_html=True)
 uploaded = st.file_uploader("Upload a compatible order CSV", type=["csv"], help="Required financial fields: Net_Sales_INR, Gross_Sales_INR, Units, Unit_Cost_INR, Delivery_Cost_INR, Return_Handling_Cost_INR, Returned. Optional dimensions and satisfaction/delivery measures enrich analysis.")
 if not uploaded:
-    st.session_state.pop("parsed_data", None)
-    st.session_state.pop("upload_digest", None)
+    clear_analysis_state()
     st.info("Upload a CSV to begin. Data is processed in memory for this session and is not written to disk or sent to external services.")
     st.stop()
 
@@ -81,7 +89,7 @@ try:
     contents = uploaded.getvalue()
     digest = hashlib.sha256(contents).hexdigest()
     if st.session_state.get("upload_digest") != digest:
-        st.session_state.pop("parsed_data", None)
+        clear_analysis_state()
         raw = pd.read_csv(io.BytesIO(contents))
         st.session_state["parsed_data"] = parse_orders(raw)
         st.session_state["upload_digest"] = digest
@@ -103,7 +111,7 @@ with st.sidebar:
         dates = pd.to_datetime(data["Order_Date"], errors="coerce")
         if dates.notna().any():
             lo, hi = dates.min().date(), dates.max().date()
-            dr = st.date_input("Order date range", value=(lo, hi))
+            dr = st.date_input("Order date range", value=(lo, hi), key="order_date_range")
             if isinstance(dr, tuple) and len(dr) == 2:
                 parsed = pd.to_datetime(filtered["Order_Date"], errors="coerce")
                 filtered = filtered[(parsed.dt.date >= dr[0]) & (parsed.dt.date <= dr[1])]
@@ -155,9 +163,9 @@ st.divider()
 st.header("What-if decision studio")
 st.write("Explore hypothetical levers against the selected historical baseline. Results are estimates, not guaranteed outcomes. Discount changes are capped at each record’s observed discount and assume volume/mix unchanged. Return-rate reduction estimates only avoided return-handling cost; refunds, recovered inventory value and changed customer demand are not modelled. Delivery savings apply to recorded delivery expense. These assumptions avoid counting the same expense twice, but real interventions may interact.")
 control1, control2, control3 = st.columns(3)
-with control1: discount_cut = st.slider("Discount reduction (percentage points)", 0.0, 20.0, 0.0, 0.5)
-with control2: return_cut = st.slider("Return-rate reduction (percentage points)", 0.0, float(max(0.5, returns * 100)), 0.0, 0.5)
-with control3: delivery_cut = st.slider("Delivery cost reduction (%)", 0.0, 50.0, 0.0, 1.0)
+with control1: discount_cut = st.slider("Discount reduction (percentage points)", 0.0, 20.0, 0.0, 0.5, key="discount_cut_pp")
+with control2: return_cut = st.slider("Return-rate reduction (percentage points)", 0.0, float(max(0.5, returns * 100)), 0.0, 0.5, key="return_cut_pp")
+with control3: delivery_cut = st.slider("Delivery cost reduction (%)", 0.0, 50.0, 0.0, 1.0, key="delivery_saving_pct")
 scenario_profit, scenario_sales, benefits = scenario(filtered, discount_cut, return_cut, delivery_cut)
 cols = st.columns(3)
 cols[0].metric("Scenario contribution", money(scenario_profit), delta=money(scenario_profit-profit))
@@ -166,8 +174,8 @@ cols[2].metric("Scenario margin", f"{scenario_profit/scenario_sales:.1%}" if sce
 st.plotly_chart(px.bar(pd.DataFrame({"Lever": list(benefits), "Estimated contribution uplift": list(benefits.values())}), x="Lever", y="Estimated contribution uplift", color="Lever"), width="stretch")
 
 st.subheader("Goal seeking")
-goal_kind = st.radio("Set goal as", ["Contribution profit (₹)", "Contribution margin (%)"], horizontal=True)
-target = st.number_input("Target", min_value=0.0, value=float(max(0, profit)) if goal_kind.startswith("Contribution profit") else (profit/sales*100 if sales else 0.0), step=100.0 if goal_kind.startswith("Contribution profit") else 1.0)
+goal_kind = st.radio("Set goal as", ["Contribution profit (₹)", "Contribution margin (%)"], horizontal=True, key="goal_kind")
+target = st.number_input("Target", min_value=0.0, value=float(max(0, profit)) if goal_kind.startswith("Contribution profit") else (profit/sales*100 if sales else 0.0), step=100.0 if goal_kind.startswith("Contribution profit") else 1.0, key="goal_target")
 if goal_kind.startswith("Contribution profit"):
     gap = target - profit
 else:
